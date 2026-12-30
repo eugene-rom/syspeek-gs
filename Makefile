@@ -1,29 +1,30 @@
-#=============================================================================
-UUID=$(shell cat src/metadata.json | python3 -c "import json,sys;obj=json.load(sys.stdin);print(obj['uuid']);")
-SRCDIR=src
-BUILDDIR=build
-FILES=metadata.json *.js stylesheet.css schemas icons
-MKFILE_PATH := $(lastword $(MAKEFILE_LIST))
-MKFILE_DIR := $(dir $(MKFILE_PATH))
-ABS_MKFILE_PATH := $(abspath $(MKFILE_PATH))
-ABS_MKFILE_DIR := $(abspath $(MKFILE_DIR))
-ABS_BUILDDIR=$(ABS_MKFILE_DIR)/$(BUILDDIR)
-#=============================================================================
-default_target: all
-.PHONY: clean all zip
+UUID := $(shell python3 -c "import json; print(json.load(open('src/metadata.json'))['uuid'])")
+SRCDIR := src
+BUILDDIR := build
+BUNDLE := $(BUILDDIR)/$(UUID).shell-extension.zip
+
+.PHONY: all clean pack zip install uninstall lint
+
+all: pack
 
 clean:
 	rm -rf $(BUILDDIR)
 
-# compile the schemas
-all: clean
-	mkdir -p $(BUILDDIR)/$(UUID)
-	cp -r src/* $(BUILDDIR)/$(UUID)
-	@if [ -d $(BUILDDIR)/$(UUID)/schemas ]; then \
-		glib-compile-schemas $(BUILDDIR)/$(UUID)/schemas; \
-	fi
+pack: clean
+	mkdir -p $(BUILDDIR)
+	gnome-extensions pack $(SRCDIR) \
+		--extra-source=icons \
+		--out-dir=$(BUILDDIR) \
+		--force
 
-zip: all
-	(cd $(BUILDDIR)/$(UUID); \
-         zip -rq $(ABS_BUILDDIR)/$(UUID).zip $(FILES:%=%); \
-        );
+zip: pack
+
+install: pack
+	gnome-extensions install --force $(BUNDLE)
+
+uninstall:
+	gnome-extensions uninstall $(UUID)
+
+lint:
+	@command -v eslint >/dev/null 2>&1 || { echo "eslint is not installed"; exit 1; }
+	eslint $(SRCDIR)
