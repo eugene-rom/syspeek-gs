@@ -19,6 +19,9 @@ const MIN_CPU_COLS = 5;
 const MAX_CPU_COLS = 8;
 const TEXT_SYSPEEK = 'SysPeek';
 const TEXT_CPU = 'CPU: ';
+const TEXT_MEMORY = 'Memory: ';
+const TEXT_SWAP = 'Swap: ';
+const SIZE_UNITS = [ 'KiB', 'MiB', 'GiB', 'TiB' ];
 const UPDATE_INTERVAL_SEC = 1;
 
 const SYSMON_APPS = [
@@ -54,6 +57,7 @@ class SysPeekGSBtn extends PanelMenu.Button
         this._iconIndex = 0;
         this._sourceId = null;
         this._input = null;
+        this._memInput = null;
         this._sysmonApp = null;
 
         try {
@@ -62,6 +66,14 @@ class SysPeekGSBtn extends PanelMenu.Button
         }
         catch ( e ) {
             console.error( '[syspeek-gs] Failed to open /proc/stat:', e );
+        }
+
+        try {
+            const memFile = Gio.File.new_for_path( '/proc/meminfo' );
+            this._memInput = Gio.DataInputStream.new( memFile.read( null ) );
+        }
+        catch ( e ) {
+            console.error( '[syspeek-gs] Failed to open /proc/meminfo:', e );
         }
 
         this._gicons = [ ];
@@ -81,10 +93,18 @@ class SysPeekGSBtn extends PanelMenu.Button
                 this._launchSysmon( event );
             } );
         this.menu.addMenuItem( this._sysmonItem );
+        this.menu.addMenuItem( new PopupMenu.PopupSeparatorMenuItem() );
 
         this._micpu = new PopupMenu.PopupSubMenuMenuItem( this._formatCpuText( 0 ) );
-        this._micpu.label.add_style_class_name( 'syspeek-cpu-label' );
+        this._micpu.label.add_style_class_name( 'syspeek-tnum' );
         this.menu.addMenuItem( this._micpu );
+        this.menu.addMenuItem( new PopupMenu.PopupSeparatorMenuItem() );
+
+        this._mimem = this._createInfoItem( `${TEXT_MEMORY}—` );
+        this.menu.addMenuItem( this._mimem );
+
+        this._miswap = this._createInfoItem( `${TEXT_SWAP}—` );
+        this.menu.addMenuItem( this._miswap );
 
         this._syncSysmonApp();
         Shell.AppSystem.get_default().connectObject( 'installed-changed', () => this._syncSysmonApp(), this );
@@ -92,6 +112,7 @@ class SysPeekGSBtn extends PanelMenu.Button
         this.menu.connectObject( 'open-state-changed', ( _menu, isOpen ) => {
                         if ( isOpen ) {
                             this._updateMenuLabel();
+                            this._updateMemLabels();
                             if ( this._micpu.menu.isOpen ) {
                                 this._onCoresOpened();
                             }
@@ -171,6 +192,17 @@ class SysPeekGSBtn extends PanelMenu.Button
             this._input = null;
         }
 
+        if ( this._memInput )
+        {
+            try {
+                this._memInput.close( null );
+            }
+            catch ( e ) {
+                console.error( '[syspeek-gs] Failed to close /proc/meminfo:', e );
+            }
+            this._memInput = null;
+        }
+
         this._sysmonApp = null;
         this._gicons = null;
         this._lastCores?.clear();
@@ -179,8 +211,135 @@ class SysPeekGSBtn extends PanelMenu.Button
         super._onDestroy();
     }
 
+    _createInfoItem( text )
+    {
+        const item = new PopupMenu.PopupMenuItem( text, {
+            activate: false,
+            hover: false,
+            can_focus: false
+        } );
+        item.track_hover = false;
+        item.label.add_style_class_name( 'syspeek-tnum' );
+        return item;
+    }
+
     _formatCpuText( percentage ) {
         return `${TEXT_CPU}${percentage.toFixed( 1 )}%`;
+    }
+
+    _formatSize( kib )
+    {
+        if ( kib === 0 ) {
+            return '0 B';
+        }
+
+        let value = kib;
+        let unitIndex = 0;
+        while ( value >= 1024 && unitIndex < SIZE_UNITS.length - 1 ) {
+            value /= 1024;
+            unitIndex++;
+        }
+        return `${value.toFixed( 1 )} ${SIZE_UNITS[unitIndex]}`;
+    }
+
+    _parseMemInfoValue( line, prefixLen )
+    {
+        const len = line.length;
+        let i = prefixLen;
+        while ( i < len && line.charCodeAt( i ) === 32 ) {
+            i++;
+        }
+
+        const start = i;
+        while ( i < len && line.charCodeAt( i ) >= 48 && line.charCodeAt( i ) <= 57 ) {
+            i++;
+        }
+
+        if ( i === start ) {
+            return null;
+        }
+
+        const val = Number( line.slice( start, i ) );
+        return Number.isFinite( val ) ? val : null;
+    }
+
+    _readMemInfo()
+    {
+        if ( !this._memInput ) {
+            return null;
+        }
+
+        try
+        {
+            this._memInput.seek( 0, GLib.SeekType.SET, null );
+
+            let memTotal = null;
+            let memAvailable = null;
+            let swapTotal = null;
+            let swapFree = null;
+
+            while ( memTotal === null || memAvailable === null || swapTotal === null || swapFree === null )
+            {
+                const [ line ] = this._memInput.read_line_utf8( null );
+                if ( line === null ) {
+                    break;
+                }
+
+                if ( line.startsWith( 'MemTotal:' ) ) {
+                    memTotal = this._parseMemInfoValue( line, 9 );
+                }
+                else if ( line.startsWith( 'MemAvailable:' ) ) {
+                    memAvailable = this._parseMemInfoValue( line, 13 );
+                }
+                else if ( line.startsWith( 'SwapTotal:' ) ) {
+                    swapTotal = this._parseMemInfoValue( line, 10 );
+                }
+                else if ( line.startsWith( 'SwapFree:' ) ) {
+                    swapFree = this._parseMemInfoValue( line, 9 );
+                }
+            }
+
+            if ( memTotal === null || memAvailable === null ) {
+                return null;
+            }
+
+            const memUsed = Math.max( 0, memTotal - memAvailable );
+            const hasSwap = swapTotal !== null && swapFree !== null && swapTotal > 0;
+            const swapUsed = hasSwap ? Math.max( 0, swapTotal - swapFree ) : 0;
+
+            return {
+                memUsed,
+                memTotal,
+                swapUsed,
+                swapTotal: hasSwap ? swapTotal : 0
+            };
+        }
+        catch ( e ) {
+            console.error( '[syspeek-gs] Failed to read /proc/meminfo:', e );
+            return null;
+        }
+    }
+
+    _updateMemLabels()
+    {
+        const mem = this._readMemInfo();
+        if ( !mem ) {
+            return;
+        }
+
+        this._mimem.label.set_text(
+            `${TEXT_MEMORY}${this._formatSize( mem.memUsed )} of ${this._formatSize( mem.memTotal )}`
+        );
+
+        if ( mem.swapTotal > 0 ) {
+            this._miswap.label.set_text(
+                `${TEXT_SWAP}${this._formatSize( mem.swapUsed )} of ${this._formatSize( mem.swapTotal )}`
+            );
+            this._miswap.visible = true;
+        }
+        else {
+            this._miswap.visible = false;
+        }
     }
 
     _formatCoreValue( pct ) {
@@ -289,6 +448,7 @@ class SysPeekGSBtn extends PanelMenu.Button
 
         if ( this.menu.isOpen ) {
             this._updateMenuLabel();
+            this._updateMemLabels();
             if ( this._micpu.menu.isOpen ) {
                 this._updateCoreLabels();
             }
