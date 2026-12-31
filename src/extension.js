@@ -113,27 +113,26 @@ class SysPeekGSBtn extends PanelMenu.Button
             } );
             this.add_action( middleClickGesture );
         }
+        else
+        {
+            // Fallback middle-click handling for GNOME 45-48 (before Clutter.ClickGesture)
+            this.connect( 'captured-event', ( _actor, event ) => {
+                if ( event.type() === Clutter.EventType.BUTTON_PRESS &&
+                        event.get_button() === Clutter.BUTTON_MIDDLE )
+                {
+                    if ( this._launchSysmon( event ) ) {
+                        this.menu.close();
+                        return Clutter.EVENT_STOP;
+                    }
+                }
+                return Clutter.EVENT_PROPAGATE;
+            } );
+        }
 
         if ( this._input ) {
             this._sampleBaseline();
             this._sourceId = GLib.timeout_add_seconds( GLib.PRIORITY_DEFAULT, UPDATE_INTERVAL_SEC, () => this._readStat() );
         }
-    }
-
-    // Fallback middle-click handling for GNOME 45-48 (before Clutter.ClickGesture)
-    vfunc_event( event )
-    {
-        if ( !this._clickGesture &&
-                event.type() === Clutter.EventType.BUTTON_PRESS &&
-                event.get_button() === Clutter.BUTTON_MIDDLE )
-        {
-            if ( this._launchSysmon( event ) ) {
-                this.menu.close();
-                return Clutter.EVENT_STOP;
-            }
-        }
-
-        return super.vfunc_event( event );
     }
 
     _onDestroy()
