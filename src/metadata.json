@@ -1,7 +1,7 @@
 {
     "name": "SysPeek-GS",
-    "version": 21,
-    "description": "Minimalistic CPU load monitor widget inspired by SysPeek indicator",
+    "version": 22,
+    "description": "Minimalistic unobtrusive CPU load monitor widget inspired by SysPeek indicator",
     "url": "https://github.com/eugene-rom/syspeek-gs",
     "uuid": "syspeek-gs@gs.eros2.info",
     "shell-version": ["45", "46", "47", "48", "49", "50", "51"]

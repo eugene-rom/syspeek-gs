@@ -5,6 +5,6 @@
 </a>
 
 
-SysPeek-GS is a simple CPU monitor for Gnome Shell inspired by [SysPeek indicator](https://github.com/vicox/syspeek).
+SysPeek-GS is a simple unobtrusive CPU monitor for GNOME Shell inspired by [SysPeek indicator](https://github.com/vicox/syspeek).
 
 ![screenshot](screenshot.png?raw=true)
