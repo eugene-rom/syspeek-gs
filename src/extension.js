@@ -68,29 +68,27 @@ class SysPeekGSBtn extends PanelMenu.Button
         }
 
         this._icon = new St.Icon( {
-            gicon: this._gicons[0],
-            style_class: 'system-status-icon syspeek-icon'
-        } );
+                gicon: this._gicons[0],
+                style_class: 'system-status-icon syspeek-icon'
+            } );
         this.add_child( this._icon );
 
         this._sysmonItem = new PopupMenu.PopupMenuItem( '' );
         this._sysmonItem.connect( 'activate', ( _item, event ) => {
-            this._launchSysmon( event );
-        } );
+                this._launchSysmon( event );
+            } );
         this.menu.addMenuItem( this._sysmonItem );
 
         this._micpu = new PopupMenu.PopupMenuItem( this._formatCpuText( 0 ), {
-            activate: false,
-            hover: false,
-            can_focus: false
-        } );
+                activate: false,
+                hover: false,
+                can_focus: false
+            } );
         this._micpu.track_hover = false;
         this.menu.addMenuItem( this._micpu );
 
         this._syncSysmonApp();
-        Shell.AppSystem.get_default().connectObject(
-                'installed-changed', () => this._syncSysmonApp(),
-                this );
+        Shell.AppSystem.get_default().connectObject( 'installed-changed', () => this._syncSysmonApp(), this );
 
         this.menu.connectObject( 'open-state-changed', ( _menu, isOpen ) => {
                         if ( isOpen ) {
@@ -109,20 +107,16 @@ class SysPeekGSBtn extends PanelMenu.Button
                 recognize_on_press: true
             } );
             middleClickGesture.connect( 'recognize', () => {
-                if ( this._launchSysmon( Clutter.get_current_event() ) )
+                if ( this._launchSysmon( Clutter.get_current_event() ) ) {
                     this.menu.close();
+                }
             } );
             this.add_action( middleClickGesture );
         }
 
-        if ( this._input )
-        {
+        if ( this._input ) {
             this._sampleBaseline();
-            this._sourceId = GLib.timeout_add_seconds(
-                    GLib.PRIORITY_DEFAULT,
-                    UPDATE_INTERVAL_SEC,
-                    () => this._readStat()
-            );
+            this._sourceId = GLib.timeout_add_seconds( GLib.PRIORITY_DEFAULT, UPDATE_INTERVAL_SEC, () => this._readStat() );
         }
     }
 
