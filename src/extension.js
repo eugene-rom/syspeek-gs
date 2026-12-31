@@ -46,8 +46,11 @@ class SysPeekGSBtn extends PanelMenu.Button
 
         this._lastTotal = 0;
         this._lastBusy = 0;
+        this._lastCores = new Map();
         this._hasBaseline = false;
         this._percentage = 0;
+        this._corePercentages = new Map();
+        this._coreValueLabels = new Map();
         this._iconIndex = 0;
         this._sourceId = null;
         this._input = null;
@@ -79,12 +82,8 @@ class SysPeekGSBtn extends PanelMenu.Button
             } );
         this.menu.addMenuItem( this._sysmonItem );
 
-        this._micpu = new PopupMenu.PopupMenuItem( this._formatCpuText( 0 ), {
-                activate: false,
-                hover: false,
-                can_focus: false
-            } );
-        this._micpu.track_hover = false;
+        this._micpu = new PopupMenu.PopupSubMenuMenuItem( this._formatCpuText( 0 ) );
+        this._micpu.label.add_style_class_name( 'syspeek-cpu-label' );
         this.menu.addMenuItem( this._micpu );
 
         this._syncSysmonApp();
@@ -93,6 +92,21 @@ class SysPeekGSBtn extends PanelMenu.Button
         this.menu.connectObject( 'open-state-changed', ( _menu, isOpen ) => {
                         if ( isOpen ) {
                             this._updateMenuLabel();
+                            if ( this._micpu.menu.isOpen ) {
+                                this._onCoresOpened();
+                            }
+                        }
+                        else {
+                            this._clearCoresState();
+                        }
+                }, this );
+
+        this._micpu.menu.connectObject( 'open-state-changed', ( _menu, isOpen ) => {
+                        if ( isOpen ) {
+                            this._onCoresOpened();
+                        }
+                        else {
+                            this._clearCoresState();
                         }
                 }, this );
 
@@ -143,6 +157,7 @@ class SysPeekGSBtn extends PanelMenu.Button
         }
 
         Shell.AppSystem.get_default().disconnectObject( this );
+        this._micpu?.menu?.disconnectObject( this );
         this.menu?.disconnectObject( this );
 
         if ( this._input )
@@ -158,6 +173,9 @@ class SysPeekGSBtn extends PanelMenu.Button
 
         this._sysmonApp = null;
         this._gicons = null;
+        this._lastCores?.clear();
+        this._corePercentages?.clear();
+        this._coreValueLabels?.clear();
         super._onDestroy();
     }
 
@@ -165,8 +183,98 @@ class SysPeekGSBtn extends PanelMenu.Button
         return `${TEXT_CPU}${percentage.toFixed( 1 )}%`;
     }
 
+    _formatCoreValue( pct ) {
+        return pct === null || pct === undefined ? '—' : `${pct.toFixed( 1 )}%`;
+    }
+
+    _isCoresVisible() {
+        return this.menu.isOpen && this._micpu.menu.isOpen;
+    }
+
+    _clearCoresState()
+    {
+        this._lastCores.clear();
+        this._corePercentages.clear();
+    }
+
+    _onCoresOpened()
+    {
+        const sample = this._readCpuTimes( true );
+        if ( !sample ) {
+            return;
+        }
+
+        this._lastCores = sample.cores;
+        this._corePercentages = new Map();
+        for ( const key of sample.cores.keys() ) {
+            this._corePercentages.set( key, null );
+        }
+        this._updateCoreLabels();
+    }
+
     _updateMenuLabel() {
         this._micpu.label.set_text( this._formatCpuText( this._percentage ) );
+    }
+
+    _coreListChanged()
+    {
+        if ( this._coreValueLabels.size !== this._corePercentages.size ) {
+            return true;
+        }
+
+        for ( const key of this._corePercentages.keys() ) {
+            if ( !this._coreValueLabels.has( key ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    _syncCoreItems()
+    {
+        if ( !this._coreListChanged() ) {
+            return;
+        }
+
+        this._micpu.menu.removeAll();
+        this._coreValueLabels.clear();
+
+        for ( const [ key, pct ] of this._corePercentages )
+        {
+            const coreNum = key.slice( 3 );
+            const item = new PopupMenu.PopupBaseMenuItem( {
+                activate: false,
+                hover: false,
+                can_focus: false,
+                style_class: 'syspeek-core-item'
+            } );
+            item.track_hover = false;
+
+            const nameLabel = new St.Label( {
+                text: `CPU ${coreNum}`,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER
+            } );
+            const valueLabel = new St.Label( {
+                text: this._formatCoreValue( pct ),
+                style_class: 'syspeek-core-value',
+                y_align: Clutter.ActorAlign.CENTER
+            } );
+
+            item.add_child( nameLabel );
+            item.add_child( valueLabel );
+            this._micpu.menu.addMenuItem( item );
+            this._coreValueLabels.set( key, valueLabel );
+        }
+    }
+
+    _updateCoreLabels()
+    {
+        this._syncCoreItems();
+        for ( const [ key, valueLabel ] of this._coreValueLabels ) {
+            const pct = this._corePercentages.get( key );
+            valueLabel.set_text( this._formatCoreValue( pct ) );
+        }
     }
 
     _update( percentage )
@@ -181,25 +289,51 @@ class SysPeekGSBtn extends PanelMenu.Button
 
         if ( this.menu.isOpen ) {
             this._updateMenuLabel();
+            if ( this._micpu.menu.isOpen ) {
+                this._updateCoreLabels();
+            }
         }
     }
 
     _parseCpuLine( line )
     {
-        const parts = line.trim().split( /\s+/ );
-        if ( parts[0] !== 'cpu' ) {
+        if ( !line.startsWith( 'cpu' ) ) {
             return null;
         }
 
-        const stats = parts.slice( 1, 1 + MAX_CPU_COLS ).map( Number );
-        if ( stats.length < MIN_CPU_COLS || !stats.every( Number.isFinite ) ) {
+        const parts = line.split( ' ' );
+        const key = parts[0];
+        let count = 0;
+        let total = 0;
+        let idle = 0;
+
+        for ( let i = 1; i < parts.length && count < MAX_CPU_COLS; i++ )
+        {
+            const token = parts[i];
+            if ( token === '' ) {
+                continue;
+            }
+
+            const val = Number( token );
+            if ( !Number.isFinite( val ) ) {
+                return null;
+            }
+
+            total += val;
+            if ( count === COL_IDLE || count === COL_IOWAIT ) {
+                idle += val;
+            }
+            count++;
+        }
+
+        if ( count < MIN_CPU_COLS ) {
             return null;
         }
 
-        return stats;
+        return { key, total, busy: total - idle };
     }
 
-    _readCpuTimes()
+    _readCpuTimes( readCores = false )
     {
         if ( !this._input ) {
             return null;
@@ -208,20 +342,37 @@ class SysPeekGSBtn extends PanelMenu.Button
         try
         {
             this._input.seek( 0, GLib.SeekType.SET, null );
-            const [ line ] = this._input.read_line_utf8( null );
-            if ( line === null ) {
+
+            const [ firstLine ] = this._input.read_line_utf8( null );
+            if ( firstLine === null ) {
                 return null;
             }
 
-            const stats = this._parseCpuLine( line );
-            if ( !stats ) {
+            const firstParsed = this._parseCpuLine( firstLine );
+            if ( !firstParsed || firstParsed.key !== 'cpu' ) {
                 return null;
             }
 
-            const total = stats.reduce( ( a, b ) => a + b, 0 );
-            const idle = stats[COL_IDLE] + stats[COL_IOWAIT];
-            const busy = total - idle;
-            return { total, busy };
+            const aggregate = { total: firstParsed.total, busy: firstParsed.busy };
+            if ( !readCores ) {
+                return { aggregate, cores: null };
+            }
+
+            const cores = new Map();
+            while ( true )
+            {
+                const [ line ] = this._input.read_line_utf8( null );
+                if ( line === null || !line.startsWith( 'cpu' ) ) {
+                    break;
+                }
+
+                const parsed = this._parseCpuLine( line );
+                if ( parsed && parsed.key !== 'cpu' ) {
+                    cores.set( parsed.key, { total: parsed.total, busy: parsed.busy } );
+                }
+            }
+
+            return { aggregate, cores };
         }
         catch ( e ) {
             console.error( '[syspeek-gs] Failed to read /proc/stat:', e );
@@ -229,13 +380,32 @@ class SysPeekGSBtn extends PanelMenu.Button
         }
     }
 
+    _calcPercentage( prevTotal, prevBusy, total, busy )
+    {
+        const deltaTotal = total - prevTotal;
+        const deltaBusy = busy - prevBusy;
+
+        if ( deltaTotal > 0 && deltaBusy > 0 ) {
+            return Math.max( 0, Math.min( 100, ( deltaBusy / deltaTotal ) * 100 ) );
+        }
+        return 0;
+    }
+
     _sampleBaseline()
     {
-        const sample = this._readCpuTimes();
-        if ( sample ) {
-            this._lastTotal = sample.total;
-            this._lastBusy = sample.busy;
+        // Read cores once on startup so the submenu is non-empty and can open
+        const sample = this._readCpuTimes( true );
+        if ( sample )
+        {
+            this._lastTotal = sample.aggregate.total;
+            this._lastBusy = sample.aggregate.busy;
+            this._corePercentages = new Map();
+            for ( const key of sample.cores.keys() ) {
+                this._corePercentages.set( key, null );
+            }
             this._hasBaseline = true;
+            this._syncCoreItems();
+            this._corePercentages.clear();
         }
     }
 
@@ -246,19 +416,43 @@ class SysPeekGSBtn extends PanelMenu.Button
             return GLib.SOURCE_REMOVE;
         }
 
-        const sample = this._readCpuTimes();
+        const readCores = this._isCoresVisible();
+        const sample = this._readCpuTimes( readCores );
         if ( !sample ) {
             return GLib.SOURCE_CONTINUE;
         }
 
         if ( this._hasBaseline )
         {
-            const deltaTotal = sample.total - this._lastTotal;
-            const deltaBusy = sample.busy - this._lastBusy;
+            const percentage = this._calcPercentage(
+                this._lastTotal, this._lastBusy,
+                sample.aggregate.total, sample.aggregate.busy
+            );
 
-            let percentage = 0;
-            if ( deltaTotal > 0 && deltaBusy > 0 ) {
-                percentage = Math.max( 0, Math.min( 100, ( deltaBusy / deltaTotal ) * 100 ) );
+            if ( readCores && sample.cores )
+            {
+                const nextLastCores = new Map();
+                const corePercentages = new Map();
+                for ( const [ key, cur ] of sample.cores )
+                {
+                    const prev = this._lastCores.get( key );
+                    if ( prev && cur.total > prev.total ) {
+                        const pct = this._calcPercentage( prev.total, prev.busy, cur.total, cur.busy );
+                        corePercentages.set( key, pct );
+                        nextLastCores.set( key, cur );
+                    }
+                    else if ( prev ) {
+                        corePercentages.set( key, this._corePercentages.get( key ) ?? null );
+                        nextLastCores.set( key, prev );
+                    }
+                    else {
+                        corePercentages.set( key, null );
+                        nextLastCores.set( key, cur );
+                    }
+                }
+
+                this._lastCores = nextLastCores;
+                this._corePercentages = corePercentages;
             }
 
             this._update( percentage );
@@ -267,8 +461,8 @@ class SysPeekGSBtn extends PanelMenu.Button
             this._hasBaseline = true;
         }
 
-        this._lastTotal = sample.total;
-        this._lastBusy = sample.busy;
+        this._lastTotal = sample.aggregate.total;
+        this._lastBusy = sample.aggregate.busy;
 
         return GLib.SOURCE_CONTINUE;
     }
