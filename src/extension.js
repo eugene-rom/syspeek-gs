@@ -80,9 +80,11 @@ class SysPeekGSBtn extends PanelMenu.Button
         this.menu.addMenuItem( this._sysmonItem );
 
         this._micpu = new PopupMenu.PopupMenuItem( this._formatCpuText( 0 ), {
-            reactive: false,
+            activate: false,
+            hover: false,
             can_focus: false
         } );
+        this._micpu.track_hover = false;
         this.menu.addMenuItem( this._micpu );
 
         this._syncSysmonApp();
