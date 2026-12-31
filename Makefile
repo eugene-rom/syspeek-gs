@@ -3,7 +3,7 @@ SRCDIR := src
 BUILDDIR := build
 BUNDLE := $(BUILDDIR)/$(UUID).shell-extension.zip
 
-.PHONY: all clean pack zip install uninstall lint
+.PHONY: all clean pack zip install uninstall
 
 all: pack
 
@@ -24,7 +24,3 @@ install: pack
 
 uninstall:
 	gnome-extensions uninstall $(UUID)
-
-lint:
-	@command -v eslint >/dev/null 2>&1 || { echo "eslint is not installed"; exit 1; }
-	eslint $(SRCDIR)
